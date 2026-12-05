@@ -302,12 +302,12 @@ vec4 quat_mult(vec4 q1, vec4 q2)
 	return qr;
 }
 
+// q * v * conj(q) for a unit quaternion, expanded into two cross products
+// (about half the multiplications of two full quat_mult calls)
 vec3 rotate(vec4 qr, vec3 v)
-{ 
-	vec4 qr_conj = quat_conj(qr);
-	vec4 q_pos = vec4(v.xyz, 0);
-	vec4 q_tmp = quat_mult(qr, q_pos);
-	return quat_mult(q_tmp, qr_conj).xyz;
+{
+	vec3 t = 2.0 * cross(qr.xyz, v);
+	return v + qr.w * t + cross(qr.xyz, t);
 }
 
 vec3 getRayDir()
@@ -326,15 +326,17 @@ vec4 getSphereTexture(vec3 sphereNormal, vec4 quat, int texNum) {
 	vec2 df = fwidth(uv);
 	if(df.x > 0.5) df.x = 0.;
 
-	vec4 color;
+	// mip level from the real texture size (uv derivative in texels)
+	float dmax = max(df.x, df.y);
+	vec4 color = vec4(0);
 	if (texNum == 1) {
-		color = textureLod(texture_sphere_1, uv, log2(max(df.x, df.y)*1024.));
+		color = textureLod(texture_sphere_1, uv, log2(dmax * float(textureSize(texture_sphere_1, 0).x)));
 	}
 	if (texNum == 2) {
-		color = textureLod(texture_sphere_2, uv, log2(max(df.x, df.y)*1024.));
+		color = textureLod(texture_sphere_2, uv, log2(dmax * float(textureSize(texture_sphere_2, 0).x)));
 	}
 	if (texNum == 3) {
-		color = textureLod(texture_sphere_3, uv, log2(max(df.x, df.y)*1024.));
+		color = textureLod(texture_sphere_3, uv, log2(dmax * float(textureSize(texture_sphere_3, 0).x)));
 	}
 	return color;
 }
@@ -909,7 +911,10 @@ void main()
 					break;
 				}
 			}
-		} 
+			// further bounces would add less than 1% to the pixel: stop tracing
+			if (max(mask.r, max(mask.g, mask.b)) < 0.01)
+				break;
+		}
 		else {
 			color += texture(skybox, rd).rgb * mask;
 			break;
