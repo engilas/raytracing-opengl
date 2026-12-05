@@ -145,10 +145,6 @@ uniform sampler2D texture_box;
 
 const float maxDist = 1000000.0;
 
-// if attributes calculations can be processed with intersection search (box, disk)
-vec3 opt_normal;
-vec2 opt_uv;
-
 #if DBG
 bool dbgEd = false;
 #endif
@@ -356,7 +352,7 @@ bool intersectSphere(vec3 ro, vec3 rd, vec4 object, bool hollow, float tmin, out
 
 bool intersectPlane(vec3 ro, vec3 rd, vec3 n, vec3 p, float tmin, out float t) {
 	float denom = clamp(dot(n, rd), -1, 1); 
-	#ifdef PLANE_ONESIDE
+	#if PLANE_ONESIDE
 		if (denom < -1e-6) 
 	#else
     	if (abs(denom) > 1e-6) 
@@ -375,6 +371,9 @@ bool intersectRing(vec3 ro, vec3 rd, int num, float tmin, out float t) {
 	rd = rotate(ring.quat_rotation, rd);
 	ro = rotate(ring.quat_rotation, ro - ring.pos);
 
+	if (abs(rd.z) < 1e-6)
+		return false;
+
 	t = -ro.z / rd.z;
 
 	float x = ro.x + rd.x * t;
@@ -382,12 +381,13 @@ bool intersectRing(vec3 ro, vec3 rd, int num, float tmin, out float t) {
 
 	float p = x * x + y * y;
 
-	if (t > 0 && t < tmin && p < ring.r2 && p > ring.r1) {
-		float cosv = dot(normalize(vec2(x, y)), vec2(1, 0));
-		opt_uv = vec2((p - ring.r1) / (ring.r2 - ring.r1), cosv);
-		return true;
-	}
-	return false;
+	return t > 0 && t < tmin && p < ring.r2 && p > ring.r1;
+}
+vec2 getRingUV(rt_ring ring, vec3 pt) {
+	vec2 p = rotate(ring.quat_rotation, pt - ring.pos).xy;
+	float r = dot(p, p);
+	float cosv = dot(normalize(p), vec2(1, 0));
+	return vec2((r - ring.r1) / (ring.r2 - ring.r1), cosv);
 }
 vec3 getRingNormal(int num) {
 	rt_ring ring = rings[num];
@@ -417,14 +417,17 @@ bool intersectBox(vec3 ro, vec3 rd, int num, float tmin, out float t)
 	
 	if( tN > tF || tF < 0.0) return false;
     
-	if (tN >= tmin)
+	t = tN < 0.0 ? tF : tN;
+	if (t >= tmin)
 		return false;
 
-	vec3 nor = -sign(rdd)*step(t1.yzx,t1.xyz)*step(t1.zxy,t1.xyz);
-	t = tN;
-	// convert to ray space
-	opt_normal = rotate(quat_inv(box.quat_rotation), nor);
 	return true;
+}
+vec3 getBoxNormal(rt_box box, vec3 pt) {
+	vec3 local = rotate(box.quat_rotation, pt - box.pos);
+	vec3 edge = abs(abs(local) - box.form);
+	vec3 nor = sign(local)*step(edge.xyz,edge.yzx)*step(edge.xyz,edge.zxy);
+	return rotate(quat_inv(box.quat_rotation), nor);
 }
 vec4 getBoxTexture(vec3 pt, vec3 normal, int num) {
 	rt_box box = boxes[num];
@@ -530,11 +533,10 @@ bool checkSurfaceEdges(vec3 o, vec3 d, inout float tMin, inout float tMax, vec3 
 }
 bool intersectSurface(vec3 ro, vec3 rd, int num, float tmin, out float t)
 {
-	vec3 orig_ro = ro;
-	vec3 orig_rd = rd;
 	rt_surface surface = surfaces[num];
 	ro = rotate(surface.quat_rotation, ro - surface.pos);
 	rd = rotate(surface.quat_rotation, rd);
+	vec3 local_ro = ro;
 
 	// shift origin close to the surface center: precision at a distance (dark dots)
 	float tShift = -dot(ro, rd) / dot(rd, rd);
@@ -597,7 +599,8 @@ bool intersectSurface(vec3 ro, vec3 rd, int num, float tmin, out float t)
 			return false;
 	}
 
-	if (!checkSurfaceEdges(orig_ro, orig_rd, min, max, surface.v_min, surface.v_max, epsilon))
+	// roots already include the shift
+	if (!checkSurfaceEdges(local_ro, rd, min, max, surface.v_min, surface.v_max, epsilon))
 		return false;
 
 	t = min;
@@ -681,7 +684,7 @@ float inShadow(vec3 ro, vec3 rd, float dist)
 		if(intersectRing(ro, rd, i, dist, t)) {
 			rt_ring ring = rings[i];
 			if (ring.textureNum > 0) {
-				shadow += getRingTexture(ring.textureNum, opt_uv).a;
+				shadow += getRingTexture(ring.textureNum, getRingUV(ring, ro + rd * t)).a;
 				if (shadow >= 1.0) return 1.0;
 			} else {
 				return 1.0;
@@ -796,9 +799,9 @@ hit_record get_hit_info(vec3 ro, vec3 rd, vec3 pt, float t, int num, int type) {
 	}
 	if (type == TYPE_BOX) {
 		rt_box box = boxes[num];
-		hr = hit_record(box.mat, opt_normal, 0, 1);
+		hr = hit_record(box.mat, getBoxNormal(box, pt), 0, 1);
 		if (box.textureNum != 0) {
-			hr.mat.color = getBoxTexture(pt, opt_normal, num).rgb;
+			hr.mat.color = getBoxTexture(pt, hr.normal, num).rgb;
 		}
 	}
 	if (type == TYPE_TORUS) {
@@ -808,7 +811,7 @@ hit_record get_hit_info(vec3 ro, vec3 rd, vec3 pt, float t, int num, int type) {
 		rt_ring ring = rings[num];
 		hr = hit_record(ring.mat, getRingNormal(num), 0, 1);
 		if (ring.textureNum != 0) {
-			vec4 texColor = getRingTexture(ring.textureNum, opt_uv);
+			vec4 texColor = getRingTexture(ring.textureNum, getRingUV(ring, pt));
 			hr.mat.color = texColor.rgb;
 			hr.alpha = texColor.a;
 		}
@@ -852,6 +855,7 @@ void main()
 	int type = 0;
 	int num;
 	hit_record hr;
+	int refract_steps = 0;
 	
 	for(int i = 0; i < ITERATIONS; i++)
 	{
@@ -876,7 +880,7 @@ void main()
 			if (mat.refraction > 0) 
 				reflectMultiplier = FresnelReflectAmount( outside ? 1 : mat.refraction,
 													  	  outside ? mat.refraction : 1,
-											 		      rd, n, mat.reflection);
+											 		      n, rd, mat.reflection);
 			else reflectMultiplier = getFresnel(n,rd,mat.reflection);
 			#else
 			reflectMultiplier = getFresnel(n,rd,mat.reflection);
@@ -904,8 +908,11 @@ void main()
 				}
 				ro = pt - n * hr.bias_mult;
 				rd = refracted;
-				#ifdef REFLECT_REDUCE_ITERATION
-				i--;
+				#if REFLECT_REDUCE_ITERATION
+				if (refract_steps < 16) {
+					refract_steps++;
+					i--;
+				}
 				#endif
 			}
 			else if(mat.reflection > 0.0) // Reflective

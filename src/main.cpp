@@ -124,8 +124,8 @@ int main()
 	rt_surface cone = SurfaceFactory::GetEllipticCone(1 / 3.0f, 1 / 3.0f, 1, coneMaterial);
 	cone.pos = { -5, 4, 6 };
 	cone.quat_rotation = glm::quat(glm::vec3(glm::radians(90.f), 0, 0));
-	cone.yMin = -1;
-	cone.yMax = 4;
+	cone.zMin = -5; // local bounds (world y -1..4)
+	cone.zMax = 0;
 	scene.surfaces.push_back(cone);
 
 	// cylinder
@@ -133,8 +133,8 @@ int main()
 	rt_surface cylinder = SurfaceFactory::GetEllipticCylinder(1 / 2.0f, 1 / 2.0f, cylinderMaterial);
 	cylinder.pos = { 5, 0, 6 };
 	cylinder.quat_rotation = glm::quat(glm::vec3(glm::radians(90.f), 0, 0));
-	cylinder.yMin = -1;
-	cylinder.yMax = 1;
+	cylinder.zMin = -1; // local bounds (world y -1..1)
+	cylinder.zMax = 1;
 	scene.surfaces.push_back(cylinder);
 
 	// object counts + settings baked into the shader
