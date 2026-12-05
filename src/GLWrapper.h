@@ -26,11 +26,10 @@ public:
 	void init_shaders(rt_defines& defines); // can be called again to rebuild with new defines
 	void set_skybox(unsigned int textureId);
 
-	void stop();
 	void enable_SMAA(SMAA_PRESET preset);
 	void set_SMAA(bool enabled, SMAA_PRESET preset); // runtime switch
 
-	GLFWwindow* window;
+	GLFWwindow* window = nullptr;
 
 	void draw();
 	static GLuint load_cubemap(std::vector<std::string> faces, bool genMipmap = false);

@@ -31,6 +31,9 @@ Also:
 
 Rotate camera with mouse
 
+- F1 - settings menu
+- Esc - close menu / exit
+
 Movement:
 
 - WASD
@@ -41,26 +44,34 @@ Movement:
 
 ### Requirements
 
-* CMake (>= 3.0.2)
+* CMake (>= 3.10)
 * GPU with OpenGL (>= 3.3) support
 * GLM (included)
 * GLFW, should be automatically found by CMake (win64 binaries included)
 
 ### Build
 ```sh
-mkdir bin
-cd bin
-cmake ..
-cmake --build .
+cmake -S . -B bin
+cmake --build bin
 ```
+
+With CMake 3.10 to 3.12, create the `bin` directory and run `cmake ..` and `cmake --build .` from inside it.
+
+The executable finds assets using the absolute path to the source folder compiled into it.
+
 #### GLFW for linux:
 ```sh
 sudo apt install libglfw3-dev
 ```
 #### GLFW for windows:
-GLFW binaries included (common/GLFW), glfw3.lib compiled for Visual Studio 2019
+The bundled 64-bit GLFW works with MinGW-w64 (GCC) and Visual Studio 2019.
 
-You can use binaries for other VS versions from GLFW/win-x64 directory, or compile by yourself.
+For MinGW-w64, add `-G "MinGW Makefiles"` when configuring.
+
+```sh
+cmake -S . -B bin -G "MinGW Makefiles"
+cmake --build bin
+```
 
 ### Screenshots
 

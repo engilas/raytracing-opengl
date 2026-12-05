@@ -37,7 +37,11 @@ int main()
 	if (settings.smaa)
 		glWrapper.enable_SMAA(static_cast<SMAA_PRESET>(settings.smaa_preset));
 
-	glWrapper.init_window();
+	if (!glWrapper.init_window())
+	{
+		std::cerr << "Failed to initialize window" << std::endl;
+		return 1;
+	}
 	glfwSwapInterval(settings.vsync ? 1 : 0);
 	wind_width = glWrapper.getWidth();
 	wind_height = glWrapper.getHeight();
@@ -230,7 +234,6 @@ int main()
 	}
 
 	overlay.shutdown();
-	glWrapper.stop(); // stop glfw, close window
 	return 0;
 }
 

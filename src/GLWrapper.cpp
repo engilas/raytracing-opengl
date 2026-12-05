@@ -4,9 +4,11 @@
 #include <stb_image.h>
 #include "shader.h"
 
+static const GLenum texture_formats[] = { GL_RED, GL_RG, GL_RGB, GL_RGBA };
+
 static void glfw_error_callback(int error, const char * desc)
 {
-	fputs(desc, stderr);
+	fprintf(stderr, "%s\n", desc);
 }
 
 GLWrapper::GLWrapper(int width, int height, bool fullScreen)
@@ -24,6 +26,9 @@ GLWrapper::GLWrapper(bool fullScreen)
 
 GLWrapper::~GLWrapper()
 {
+	if (!window)
+		return;
+
 	glDeleteVertexArrays(1, &quadVAO);
 	glDeleteBuffers(1, &quadVBO);
 
@@ -41,6 +46,16 @@ GLWrapper::~GLWrapper()
 
 	glDeleteTextures(1, &skyboxTex);
 	glDeleteTextures(textures.size(), textures.data());
+
+	glUseProgram(0);
+	for (auto* program : { &shader, &edgeShader, &blendShader, &neighborhoodShader })
+	{
+		glDeleteProgram(program->ID);
+		program->ID = 0;
+	}
+
+	glfwDestroyWindow(window);
+	glfwTerminate();
 }
 
 int GLWrapper::getWidth()
@@ -60,11 +75,17 @@ GLuint GLWrapper::getProgramId()
 
 bool GLWrapper::init_window()
 {
+	glfwSetErrorCallback(glfw_error_callback);
+
 	if (!glfwInit())
 		return false;
 
 	GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-	const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+	const GLFWvidmode* mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+	if (!mode) {
+		glfwTerminate();
+		return false;
+	}
 
 	glfwWindowHint(GLFW_RED_BITS, mode->redBits);
 	glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
@@ -73,6 +94,7 @@ bool GLWrapper::init_window()
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+	glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
 
 	if (!useCustomResolution)
 	{
@@ -80,20 +102,19 @@ bool GLWrapper::init_window()
 		height = mode->height;
 	}
 
-	glfwSetErrorCallback(glfw_error_callback);
-
 	window = glfwCreateWindow(width, height, "RayTracing", fullScreen ? monitor : NULL, NULL);
-	glfwGetWindowSize(window, &width, &height);
-
 	if (!window) {
 		glfwTerminate();
 		return false;
 	}
 
+	glfwGetWindowSize(window, &width, &height);
 	glfwMakeContextCurrent(window);
 
 	if (!gladLoadGL()) {
 		printf("gladLoadGL failed!\n");
+		glfwTerminate();
+		window = nullptr;
 		return false;
 	}
 	printf("OpenGL %d.%d\n", GLVersion.major, GLVersion.minor);
@@ -136,12 +157,6 @@ void GLWrapper::set_skybox(unsigned textureId)
 	samplerUnits.emplace_back("skybox", 0);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_CUBE_MAP, skyboxTex);
-}
-
-void GLWrapper::stop()
-{
-	glfwDestroyWindow(window);
-	glfwTerminate();
 }
 
 void GLWrapper::enable_SMAA(SMAA_PRESET preset)
@@ -314,6 +329,7 @@ unsigned int GLWrapper::load_cubemap(std::vector<std::string> faces, bool genMip
 	unsigned int textureID;
 	glGenTextures(1, &textureID);
 	glBindTexture(GL_TEXTURE_CUBE_MAP, textureID);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
 	int width, height, nrChannels;
 	for (unsigned int i = 0; i < faces.size(); i++)
@@ -321,8 +337,10 @@ unsigned int GLWrapper::load_cubemap(std::vector<std::string> faces, bool genMip
 		unsigned char* data = stbi_load(faces[i].c_str(), &width, &height, &nrChannels, 0);
 		if (data)
 		{
+			const GLenum format = texture_formats[nrChannels - 1];
+			// keep the same internal format for all faces
 			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i,
-				0, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, data
+				0, GL_RGBA, width, height, 0, format, GL_UNSIGNED_BYTE, data
 			);
 			stbi_image_free(data);
 		}
@@ -353,15 +371,10 @@ unsigned int GLWrapper::load_texture(char const* path, GLuint wrapMode)
 	unsigned char* data = stbi_load(path, &width, &height, &nrComponents, 0);
 	if (data)
 	{
-		GLenum format;
-		if (nrComponents == 1)
-			format = GL_RED;
-		else if (nrComponents == 3)
-			format = GL_RGB;
-		else if (nrComponents == 4)
-			format = GL_RGBA;
+		const GLenum format = texture_formats[nrComponents - 1];
 
 		glBindTexture(GL_TEXTURE_2D, textureID);
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 		glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
 		glGenerateMipmap(GL_TEXTURE_2D);
 		

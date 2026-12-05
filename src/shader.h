@@ -31,7 +31,8 @@ public:
 	}
 
 	~Shader() {
-		glDeleteProgram(ID);
+		if (ID != 0)
+			glDeleteProgram(ID);
 	}
 
 	void initFromFile(const char* vertexPath, const char* fragmentPath) {

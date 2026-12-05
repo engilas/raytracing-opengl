@@ -37,26 +37,40 @@ FIND_PATH(GLFW_INCLUDE_DIR GLFW/glfw3.h DOC "Path to GLFW include directory."
   ${GLFW_ROOT_DIR}/include/ # added by ptr
 )
 
-FIND_LIBRARY(GLFW_LIBRARY DOC "Absolute path to GLFW library."
-  NAMES glfw GLFW.lib glfw3
-  HINTS
-  $ENV{GLFW_ROOT}
-  PATH_SUFFIXES lib/x64 release debug #For finding the library file under the root of the glfw expanded archive, typically on Windows.
-  PATHS
-  common/GLFW
-  /usr/lib
-  /usr/lib64
-  /usr/lib/x86_64-linux-gnu
-  /usr/lib/arm-linux-gnueabihf
-  /usr/local/lib
-  /usr/local/lib64
-  /sw/lib
-  /opt/local/lib
-  ${GLFW_ROOT_DIR}/lib-msvc100 # added by ptr
-  ${GLFW_ROOT_DIR}/lib-msvc110
-  ${GLFW_ROOT_DIR}/lib-msvc120
-  ${GLFW_ROOT_DIR}/lib
-)
+IF(MINGW)
+  FIND_LIBRARY(GLFW_LIBRARY DOC "Absolute path to GLFW library."
+    NAMES libglfw3.a
+    PATHS "${CMAKE_CURRENT_LIST_DIR}/../common/GLFW/win-x64/lib-mingw-w64"
+    NO_DEFAULT_PATH
+  )
+ELSEIF(MSVC)
+  FIND_LIBRARY(GLFW_LIBRARY DOC "Absolute path to GLFW library."
+    NAMES glfw3.lib
+    PATHS "${CMAKE_CURRENT_LIST_DIR}/../common/GLFW"
+    NO_DEFAULT_PATH
+  )
+ELSE()
+  FIND_LIBRARY(GLFW_LIBRARY DOC "Absolute path to GLFW library."
+    NAMES glfw GLFW.lib glfw3
+    HINTS
+    $ENV{GLFW_ROOT}
+    PATH_SUFFIXES lib/x64 release debug #For finding the library file under the root of the glfw expanded archive, typically on Windows.
+    PATHS
+    common/GLFW
+    /usr/lib
+    /usr/lib64
+    /usr/lib/x86_64-linux-gnu
+    /usr/lib/arm-linux-gnueabihf
+    /usr/local/lib
+    /usr/local/lib64
+    /sw/lib
+    /opt/local/lib
+    ${GLFW_ROOT_DIR}/lib-msvc100 # added by ptr
+    ${GLFW_ROOT_DIR}/lib-msvc110
+    ${GLFW_ROOT_DIR}/lib-msvc120
+    ${GLFW_ROOT_DIR}/lib
+  )
+ENDIF()
 
 SET(GLFW_FOUND 0)
 IF(GLFW_LIBRARY AND GLFW_INCLUDE_DIR)
