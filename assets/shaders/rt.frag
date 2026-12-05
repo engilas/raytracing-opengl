@@ -464,6 +464,21 @@ bool intersectTorus( in vec3 ro, in vec3 rd, int num, float tmin, out float t ){
 	rt_torus torus = toruses[num];
 	ro = rotate(torus.quat_rotation, ro - torus.pos);
 	rd = rotate(torus.quat_rotation, rd);
+
+	// bounding sphere (radius R + r): skip the quartic solver for rays that miss it
+	float br = torus.form.x + torus.form.y;
+	float bb = dot(ro, rd);
+	float bh = bb * bb - (dot(ro, ro) - br * br);
+	if (bh < 0.0) return false;
+	float bhs = sqrt(bh);
+	float tEnter = -bb - bhs;
+	if (-bb + bhs < 0.0 || tEnter >= tmin) return false;
+	// start the solver a bit before the sphere (by its radius): roots stay small, so it converges
+	// well at any distance, but never start right on the sphere - the torus touches it along the
+	// outer equator, roots there would be ~0 and get rejected as negative (black band artifact)
+	tEnter = max(tEnter - br, 0.0);
+	ro += rd * tEnter;
+
 	vec2 c0=vec2(1.,0.);
 	vec2 c1=vec2(0.4,0.9);
 	vec2 c2=cmul(c1,vec2(0.4,0.9));
@@ -483,7 +498,9 @@ bool intersectTorus( in vec3 ro, in vec3 rd, int num, float tmin, out float t ){
 	if(ri.z>eps || rs.z<0.) rs.z=10000.;
 	if(ri.w>eps || rs.w<0.) rs.w=10000.;
 	t = min(min(rs.x,rs.y),min(rs.z,rs.w));
-	return t > 0 && t < 100 && t < tmin;
+	if (t >= 10000.) return false;
+	t += tEnter;
+	return t > 0 && t < tmin;
 }
 vec3 getTorusNormal(vec3 ro, vec3 rd, float t, int num)
 {
@@ -631,28 +648,32 @@ float inShadow(vec3 ro, vec3 rd, float dist)
 {
 	float t;
 	float shadow = 0;
-	
+
+	// any opaque occluder means full shadow: return right away.
+	// cheap tests first, the torus (heaviest) last
 	for (int i = 0; i < SPHERE_SIZE; i++)
-		if(intersectSphere(ro, rd, spheres[i].obj, false, dist, t)) {shadow = 1;}
-	for (int i = 0; i < SURFACE_SIZE; i++)
-		if(intersectSurface(ro, rd, i, dist, t)) {shadow = 1;}
+		if(intersectSphere(ro, rd, spheres[i].obj, false, dist, t)) return 1.0;
 	for (int i = 0; i < BOX_SIZE; i++)
-		if(intersectBox(ro, rd, i, dist, t)) {shadow = 1;}
-	for (int i = 0; i < TORUS_SIZE; i++)
-		if(intersectTorus(ro, rd, i, dist, t)) {shadow = 1;}
+		if(intersectBox(ro, rd, i, dist, t)) return 1.0;
+	#if PLANE_ONESIDE == 0
+	for (int i = 0; i < PLANE_SIZE; i++)
+		if(intersectPlane(ro, rd, planes[i].normal, planes[i].pos, dist, t)) return 1.0;
+	#endif
+	for (int i = 0; i < SURFACE_SIZE; i++)
+		if(intersectSurface(ro, rd, i, dist, t)) return 1.0;
+	// rings can be semi-transparent: accumulate alpha
 	for (int i = 0; i < RING_SIZE; i++)
 		if(intersectRing(ro, rd, i, dist, t)) {
 			rt_ring ring = rings[i];
 			if (ring.textureNum > 0) {
 				shadow += getRingTexture(ring.textureNum, opt_uv).a;
+				if (shadow >= 1.0) return 1.0;
 			} else {
-				shadow = 1;
+				return 1.0;
 			}
 		}
-	#if PLANE_ONESIDE == 0
-	for (int i = 0; i < PLANE_SIZE; i++)
-		if(intersectPlane(ro, rd, planes[i].normal, planes[i].pos, dist, t)) {shadow = 1;}
-	#endif
+	for (int i = 0; i < TORUS_SIZE; i++)
+		if(intersectTorus(ro, rd, i, dist, t)) return 1.0;
 
 	return min(shadow, 1);
 }
@@ -786,9 +807,9 @@ hit_record get_hit_info(vec3 ro, vec3 rd, vec3 pt, float t, int num, int type) {
 // get one-step reflection color for refractive objects
 vec3 getReflectedColor(vec3 ro, vec3 rd)
 {
-	vec3 color = vec3(0);
+	vec3 color = texture(skybox, rd).rgb;
 	vec3 pt;
-	int num, type;
+	int num, type = -1;
 	float t = calcInter(ro, rd, num, type);
 	if (type == TYPE_POINT_LIGHT) return lights_point[num].color;
 	hit_record hr;
