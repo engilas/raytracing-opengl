@@ -49,7 +49,7 @@ void SceneManager::update_scene(float deltaTime)
 	right = glm::normalize(glm::cross(-front, world_up));
 	scene->scene.quat_camera_rotation = glm::quat(glm::vec3(glm::radians(-pitch), glm::radians(yaw), 0));
 
-	auto speed = deltaTime * 3;
+	auto speed = deltaTime * move_speed;
 	if (shift_pressed)
 		speed *= 3;
 	if (alt_pressed)
@@ -76,8 +76,15 @@ void SceneManager::update_scene(float deltaTime)
 void SceneManager::glfw_key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
 {
 	if (action == GLFW_PRESS || action == GLFW_RELEASE) {
-		if (key == GLFW_KEY_ESCAPE)
-			glfwSetWindowShouldClose(window, GL_TRUE);
+		if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
+		{
+			if (menu_open)
+				set_menu_open(false);
+			else
+				glfwSetWindowShouldClose(window, GL_TRUE);
+		}
+		if (key == GLFW_KEY_F1 && action == GLFW_PRESS)
+			set_menu_open(!menu_open);
 
 		bool pressed = action == GLFW_PRESS;
 
@@ -105,9 +112,18 @@ void SceneManager::glfw_framebuffer_size_callback(GLFWwindow* wind, int width, i
 	glViewport(0, 0, width, height);
 }
 
-bool firstMouse = true;
+void SceneManager::set_menu_open(bool open)
+{
+	menu_open = open;
+	glfwSetInputMode(wrapper->window, GLFW_CURSOR, open ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+	// no camera jump after cursor mode change
+	firstMouse = true;
+}
 
 void SceneManager::glfw_mouse_callback(GLFWwindow* window, double xpos, double ypos) {
+
+	if (menu_open)
+		return;
 
 	if (firstMouse)
 	{
@@ -121,9 +137,8 @@ void SceneManager::glfw_mouse_callback(GLFWwindow* window, double xpos, double y
 	lastX = xpos;
 	lastY = ypos;
 
-	float sensitivity = 0.05f;
-	xoffset *= sensitivity;
-	yoffset *= sensitivity;
+	xoffset *= mouse_sensitivity;
+	yoffset *= mouse_sensitivity;
 
 	yaw += xoffset;
 	pitch += yoffset;

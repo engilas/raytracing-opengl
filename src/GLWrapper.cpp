@@ -27,18 +27,18 @@ GLWrapper::~GLWrapper()
 	glDeleteVertexArrays(1, &quadVAO);
 	glDeleteBuffers(1, &quadVBO);
 
-	if (SMAA_enabled)
-	{
-		glDeleteFramebuffers(1, &fboColor);
-		glDeleteTextures(1, &fboTexColor);
+	glDeleteFramebuffers(1, &fboColor);
+	glDeleteTextures(1, &fboTexColor);
 
-		glDeleteFramebuffers(1, &fboEdge);
-		glDeleteTextures(1, &fboTexEdge);
+	glDeleteFramebuffers(1, &fboEdge);
+	glDeleteTextures(1, &fboTexEdge);
 
-		glDeleteFramebuffers(1, &fboBlend);
-		glDeleteTextures(1, &fboTexBlend);
-	}
-	
+	glDeleteFramebuffers(1, &fboBlend);
+	glDeleteTextures(1, &fboTexBlend);
+
+	glDeleteTextures(1, &areaTex);
+	glDeleteTextures(1, &searchTex);
+
 	glDeleteTextures(1, &skyboxTex);
 	glDeleteTextures(textures.size(), textures.data());
 }
@@ -121,13 +121,10 @@ bool GLWrapper::init_window()
 	glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
 	glBindVertexArray(0);
 
-	// SMAA framebuffers
-	if (SMAA_enabled)
-	{
-		gen_framebuffer(&fboColor, &fboTexColor, GL_RGBA, GL_RGBA);
-		gen_framebuffer(&fboEdge, &fboTexEdge, GL_RG, GL_RG);
-		gen_framebuffer(&fboBlend, &fboTexBlend, GL_RGBA, GL_RGBA);
-	}
+	// SMAA framebuffers (always, SMAA can be enabled at runtime)
+	gen_framebuffer(&fboColor, &fboTexColor, GL_RGBA, GL_RGBA);
+	gen_framebuffer(&fboEdge, &fboTexEdge, GL_RG, GL_RG);
+	gen_framebuffer(&fboBlend, &fboTexBlend, GL_RGBA, GL_RGBA);
 
 	return true;
 }
@@ -136,6 +133,7 @@ void GLWrapper::set_skybox(unsigned textureId)
 {
 	skyboxTex = textureId;
 	shader.setInt("skybox", 0);
+	samplerUnits.emplace_back("skybox", 0);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_CUBE_MAP, skyboxTex);
 }
@@ -150,6 +148,17 @@ void GLWrapper::enable_SMAA(SMAA_PRESET preset)
 {
 	SMAA_enabled = true;
 	SMAA_preset = preset;
+}
+
+void GLWrapper::set_SMAA(bool enabled, SMAA_PRESET preset)
+{
+	SMAA_enabled = enabled;
+	if (preset != SMAA_preset)
+	{
+		SMAA_preset = preset;
+		build_SMAA_shaders();
+		shader.use();
+	}
 }
 
 void GLWrapper::draw()
@@ -245,35 +254,54 @@ void GLWrapper::init_shaders(rt_defines& defines)
 	replace(fragmentShaderSrc, "{ITERATIONS}", std::to_string(defines.iterations));
 	replace(fragmentShaderSrc, "{AMBIENT_COLOR}", to_string(defines.ambient_color));
 	replace(fragmentShaderSrc, "{SHADOW_AMBIENT}", to_string(defines.shadow_ambient));
+	replace(fragmentShaderSrc, "{SHADOW_ENABLED}", std::to_string(defines.shadows));
+	replace(fragmentShaderSrc, "{DO_FRESNEL}", std::to_string(defines.fresnel));
 
 	shader.initFromSrc(vertexShaderSrc.c_str(), fragmentShaderSrc.c_str());
 
-	if (SMAA_enabled)
-	{
-		SMAA_Builder smaaBuilder(width, height, SMAA_preset);
-		smaaBuilder.init_edge_shader(edgeShader);
-		smaaBuilder.init_blend_shader(blendShader);
-		smaaBuilder.init_neighborhood_shader(neighborhoodShader);
-
-		edgeShader.use();
-		edgeShader.setInt("color_tex", 0);
-
-		blendShader.use();
-		blendShader.setInt("edge_tex", 0);
-		blendShader.setInt("area_tex", 1);
-		blendShader.setInt("search_tex", 2);
-
-		neighborhoodShader.use();
-		neighborhoodShader.setInt("color_tex", 0);
-		neighborhoodShader.setInt("blend_tex", 1);
-
-		areaTex = smaaBuilder.load_area_texture();
-		searchTex = smaaBuilder.load_search_texture();
-	}
+	build_SMAA_shaders();
 
 	shader.use();
+	apply_bindings();
 
 	checkGlErrors("Shader creation");
+}
+
+void GLWrapper::build_SMAA_shaders()
+{
+	SMAA_Builder smaaBuilder(width, height, SMAA_preset);
+	smaaBuilder.init_edge_shader(edgeShader);
+	smaaBuilder.init_blend_shader(blendShader);
+	smaaBuilder.init_neighborhood_shader(neighborhoodShader);
+
+	edgeShader.use();
+	edgeShader.setInt("color_tex", 0);
+
+	blendShader.use();
+	blendShader.setInt("edge_tex", 0);
+	blendShader.setInt("area_tex", 1);
+	blendShader.setInt("search_tex", 2);
+
+	neighborhoodShader.use();
+	neighborhoodShader.setInt("color_tex", 0);
+	neighborhoodShader.setInt("blend_tex", 1);
+
+	if (areaTex == 0)
+		areaTex = smaaBuilder.load_area_texture();
+	if (searchTex == 0)
+		searchTex = smaaBuilder.load_search_texture();
+}
+
+void GLWrapper::apply_bindings()
+{
+	for (auto& s : samplerUnits)
+		shader.setInt(s.first, s.second);
+	for (auto& b : uniformBlocks)
+	{
+		GLuint blockIndex = glGetUniformBlockIndex(shader.ID, b.first.c_str());
+		if (blockIndex != GL_INVALID_INDEX)
+			glUniformBlockBinding(shader.ID, blockIndex, b.second);
+	}
 }
 
 std::string GLWrapper::to_string(glm::vec3 v)
@@ -358,12 +386,14 @@ GLuint GLWrapper::load_texture(int texNum, const char* name, const char* uniform
 	const std::string path = ASSETS_DIR "/textures/" + std::string(name);
 	const unsigned int tex = load_texture(path.c_str(), wrapMode);
 	shader.setInt(uniformName, texNum);
+	samplerUnits.emplace_back(uniformName, texNum);
 	textures.push_back(tex);
 	return tex;
 }
 
-void GLWrapper::init_buffer(GLuint* ubo, const char* name, int bindingPoint, size_t size, void* data) const
+void GLWrapper::init_buffer(GLuint* ubo, const char* name, int bindingPoint, size_t size, void* data)
 {
+	uniformBlocks.emplace_back(name, bindingPoint);
 	glGenBuffers(1, ubo);
 	glBindBuffer(GL_UNIFORM_BUFFER, *ubo);
 	glBufferData(GL_UNIFORM_BUFFER, size, data, GL_DYNAMIC_DRAW);

@@ -2,6 +2,7 @@
 
 #include <glad/glad.h>
 #include <string>
+#include <vector>
 #include <ostream>
 #include <iostream>
 #include <fstream>

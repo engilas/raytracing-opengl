@@ -17,6 +17,8 @@ struct rt_defines
 	int iterations;
 	glm::vec3 ambient_color;
 	glm::vec3 shadow_ambient;
+	int shadows; // SHADOW_ENABLED in rt.frag
+	int fresnel; // DO_FRESNEL in rt.frag
 };
 
 typedef struct {
@@ -149,6 +151,7 @@ struct scene_container
 			static_cast<int>(rings.size()),
 			static_cast<int>(lights_point.size()),
 			static_cast<int>(lights_direct.size()),
-			scene.reflect_depth, ambient_color, shadow_ambient };
+			scene.reflect_depth, ambient_color, shadow_ambient,
+			1, 1 };
 	}
 };

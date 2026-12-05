@@ -14,6 +14,13 @@ public:
 	void init();
 	void update(float frameRate);
 
+	// F1 menu: free cursor, no mouse look
+	bool menu_open = false;
+	void set_menu_open(bool open);
+
+	float move_speed = 3.0f;
+	float mouse_sensitivity = 0.05f;
+
 	static rt_material create_material(glm::vec3 color, int specular, float reflect, float refract = 0.0, glm::vec3 absorb = {}, float diffuse = 0.7, float kd = 0.8, float ks = 0.2);
 	static rt_sphere create_sphere(glm::vec3 center, float radius, rt_material material, bool hollow = false);
 	static rt_plane create_plane(glm::vec3 normal, glm::vec3 pos, rt_material material);
@@ -42,6 +49,7 @@ private:
 
 	float lastX = 0;
 	float lastY = 0;
+	bool firstMouse = true;
 
 	// Camera Attributes
 	glm::vec3 position;

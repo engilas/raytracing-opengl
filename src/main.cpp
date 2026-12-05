@@ -3,6 +3,8 @@
 #include "GLWrapper.h"
 #include "SceneManager.h"
 #include "Surface.h"
+#include "Overlay.h"
+#include <algorithm>
 
 static int wind_width = 1280;
 static int wind_height = 720;
@@ -28,11 +30,15 @@ int main()
 	// window with monitor resolution
 	//GLWrapper glWrapper(false);
 
+	// settings (F1 menu)
+	RenderSettings settings;
+
 	// set SMAA quality preset
-	glWrapper.enable_SMAA(ULTRA);
-	
+	if (settings.smaa)
+		glWrapper.enable_SMAA(static_cast<SMAA_PRESET>(settings.smaa_preset));
+
 	glWrapper.init_window();
-	glfwSwapInterval(1); // vsync
+	glfwSwapInterval(settings.vsync ? 1 : 0);
 	wind_width = glWrapper.getWidth();
 	wind_height = glWrapper.getHeight();
 
@@ -131,7 +137,15 @@ int main()
 	cylinder.yMax = 1;
 	scene.surfaces.push_back(cylinder);
 
-	rt_defines defines = scene.get_defines();
+	// object counts + settings baked into the shader
+	settings.reflect_depth = scene.scene.reflect_depth;
+	auto make_defines = [&]() {
+		rt_defines d = scene.get_defines();
+		d.shadows = settings.shadows ? 1 : 0;
+		d.fresnel = settings.fresnel ? 1 : 0;
+		return d;
+	};
+	rt_defines defines = make_defines();
 	glWrapper.init_shaders(defines);
 
 	std::vector<std::string> faces =
@@ -159,6 +173,12 @@ int main()
 	float lastFramesPrint = currentTime;
 	float framesCount = 0;
 
+	// after scene_manager.init(): ImGui chains its input callbacks
+	Overlay overlay;
+	overlay.init(glWrapper.window, std::max(1.0f, wind_height / 1080.0f));
+
+	float animTime = currentTime;
+
 	while (!glfwWindowShouldClose(glWrapper.window))
 	{
 		framesCount++;
@@ -173,7 +193,25 @@ int main()
 			framesCount = 0;
 		}
 
-		update_scene(scene, deltaTime, newTime);
+		// menu, apply changed settings
+		const RenderSettings before = settings;
+		overlay.build(scene_manager.menu_open, settings, scene_manager, wind_width, wind_height);
+
+		if (settings.vsync != before.vsync)
+			glfwSwapInterval(settings.vsync ? 1 : 0);
+		if (settings.smaa != before.smaa || settings.smaa_preset != before.smaa_preset)
+			glWrapper.set_SMAA(settings.smaa, static_cast<SMAA_PRESET>(settings.smaa_preset));
+		if (settings.shadows != before.shadows || settings.fresnel != before.fresnel
+			|| settings.reflect_depth != before.reflect_depth)
+		{
+			scene.scene.reflect_depth = settings.reflect_depth;
+			defines = make_defines();
+			glWrapper.init_shaders(defines);
+		}
+
+		const float animDelta = settings.pause_animation ? 0.0f : deltaTime;
+		animTime += animDelta;
+		update_scene(scene, animDelta, animTime);
 		scene_manager.update(deltaTime);
 		glActiveTexture(GL_TEXTURE1);
 		glBindTexture(GL_TEXTURE_2D, jupiterTex);
@@ -186,10 +224,12 @@ int main()
 		glActiveTexture(GL_TEXTURE5);
 		glBindTexture(GL_TEXTURE_2D, boxTex);
 		glWrapper.draw();
+		overlay.render();
 		glfwSwapBuffers(glWrapper.window);
 		glfwPollEvents();
 	}
 
+	overlay.shutdown();
 	glWrapper.stop(); // stop glfw, close window
 	return 0;
 }
@@ -203,6 +243,7 @@ void update_scene(scene_container& scene, float deltaTime, float time)
 		jupiter->obj.z = sin(time * jupiterSpeed) * 20000;
 
 		jupiter->quat_rotation *= glm::angleAxis(deltaTime / 15, glm::vec3(0, 1, 0));
+		jupiter->quat_rotation = glm::normalize(jupiter->quat_rotation); // float error accumulates otherwise
 	}
 
 	if (update::saturn != -1 && update::saturn_rings != -1) {
@@ -217,6 +258,7 @@ void update_scene(scene_container& scene, float deltaTime, float time)
 
 		glm::vec3 axis = glm::vec3(0, 1, 0) * saturn_pitch;
 		saturn->quat_rotation *= glm::angleAxis(deltaTime / 10, axis);
+		saturn->quat_rotation = glm::normalize(saturn->quat_rotation);
 
 		ring->pos.x = cos(time * speed + offset) * dist;
 		ring->pos.z = sin(time * speed + offset) * dist;
@@ -229,6 +271,7 @@ void update_scene(scene_container& scene, float deltaTime, float time)
 		mars->obj.z = sin(time * marsSpeed + 0.5f) * 10000;
 		mars->obj.y = -cos(time * marsSpeed) * 3000;
 		mars->quat_rotation *= glm::angleAxis(deltaTime / 5, glm::vec3(0, 1, 0));
+		mars->quat_rotation = glm::normalize(mars->quat_rotation);
 	}
 
 	if (update::box != -1)
@@ -236,11 +279,13 @@ void update_scene(scene_container& scene, float deltaTime, float time)
 		rt_box* box = &scene.boxes[update::box];
 		glm::quat q = glm::angleAxis(deltaTime, glm::vec3(0.5774, 0.5774, 0.5774));
 		box->quat_rotation *= q;
+		box->quat_rotation = glm::normalize(box->quat_rotation);
 	}
 
 	if (update::torus != -1)
 	{
 		rt_torus* torus = &scene.toruses[update::torus];
 		torus->quat_rotation *= glm::angleAxis(deltaTime, glm::vec3(0, 1, 0));
+		torus->quat_rotation = glm::normalize(torus->quat_rotation);
 	}
 }

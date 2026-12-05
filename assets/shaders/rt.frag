@@ -12,12 +12,13 @@
 #define TYPE_RING 5
 #define TYPE_POINT_LIGHT 6
 
-#define SHADOW_ENABLED 1
+// set from settings (F1 menu)
+#define SHADOW_ENABLED {SHADOW_ENABLED}
 #define DBG 0
 #define DBG_FIRST_VALUE 1
 
 #define TOTAL_INTERNAL_REFLECTION 1
-#define DO_FRESNEL 1
+#define DO_FRESNEL {DO_FRESNEL}
 #define PLANE_ONESIDE 1
 #define REFLECT_REDUCE_ITERATION 1
 
@@ -302,8 +303,7 @@ vec4 quat_mult(vec4 q1, vec4 q2)
 	return qr;
 }
 
-// q * v * conj(q) for a unit quaternion, expanded into two cross products
-// (about half the multiplications of two full quat_mult calls)
+// q * v * conj(q) for unit q, via cross products
 vec3 rotate(vec4 qr, vec3 v)
 {
 	vec3 t = 2.0 * cross(qr.xyz, v);
@@ -326,17 +326,15 @@ vec4 getSphereTexture(vec3 sphereNormal, vec4 quat, int texNum) {
 	vec2 df = fwidth(uv);
 	if(df.x > 0.5) df.x = 0.;
 
-	// mip level from the real texture size (uv derivative in texels)
-	float dmax = max(df.x, df.y);
 	vec4 color = vec4(0);
 	if (texNum == 1) {
-		color = textureLod(texture_sphere_1, uv, log2(dmax * float(textureSize(texture_sphere_1, 0).x)));
+		color = textureLod(texture_sphere_1, uv, log2(max(df.x, df.y)*1024.));
 	}
 	if (texNum == 2) {
-		color = textureLod(texture_sphere_2, uv, log2(dmax * float(textureSize(texture_sphere_2, 0).x)));
+		color = textureLod(texture_sphere_2, uv, log2(max(df.x, df.y)*1024.));
 	}
 	if (texNum == 3) {
-		color = textureLod(texture_sphere_3, uv, log2(dmax * float(textureSize(texture_sphere_3, 0).x)));
+		color = textureLod(texture_sphere_3, uv, log2(max(df.x, df.y)*1024.));
 	}
 	return color;
 }
@@ -345,8 +343,9 @@ bool intersectSphere(vec3 ro, vec3 rd, vec4 object, bool hollow, float tmin, out
 {
     vec3 oc = ro - object.xyz;
 	float b = dot( oc, rd );
-	float c = dot( oc, oc ) - object.w*object.w;
-	float h = b*b - c;
+	// precise for far spheres (no b*b - c cancellation), rd must be unit
+	vec3 qc = oc - b * rd;
+	float h = object.w*object.w - dot( qc, qc );
 	if( h<0.0 ) return false;
 	float h_sqrt = sqrt(h);
 	t = -b - h_sqrt;
@@ -467,18 +466,18 @@ bool intersectTorus( in vec3 ro, in vec3 rd, int num, float tmin, out float t ){
 	ro = rotate(torus.quat_rotation, ro - torus.pos);
 	rd = rotate(torus.quat_rotation, rd);
 
-	// bounding sphere (radius R + r): skip the quartic solver for rays that miss it
+	// bounding sphere R + r, skip the solver on miss (rd may be non-unit)
 	float br = torus.form.x + torus.form.y;
-	float bb = dot(ro, rd);
-	float bh = bb * bb - (dot(ro, ro) - br * br);
+	float rd2 = dot(rd, rd);
+	float tc = -dot(ro, rd) / rd2; // closest to center
+	vec3 pc = ro + rd * tc;
+	float bh = (br * br - dot(pc, pc)) / rd2;
 	if (bh < 0.0) return false;
 	float bhs = sqrt(bh);
-	float tEnter = -bb - bhs;
-	if (-bb + bhs < 0.0 || tEnter >= tmin) return false;
-	// start the solver a bit before the sphere (by its radius): roots stay small, so it converges
-	// well at any distance, but never start right on the sphere - the torus touches it along the
-	// outer equator, roots there would be ~0 and get rejected as negative (black band artifact)
-	tEnter = max(tEnter - br, 0.0);
+	float tEnter = tc - bhs;
+	if (tc + bhs < 0.0 || tEnter >= tmin) return false;
+	// start solver before the sphere: small roots, but not on it (torus touches it at the equator)
+	tEnter = max(tEnter - br / sqrt(rd2), 0.0);
 	ro += rd * tEnter;
 
 	vec2 c0=vec2(1.,0.);
@@ -537,6 +536,10 @@ bool intersectSurface(vec3 ro, vec3 rd, int num, float tmin, out float t)
 	ro = rotate(surface.quat_rotation, ro - surface.pos);
 	rd = rotate(surface.quat_rotation, rd);
 
+	// shift origin close to the surface center: precision at a distance (dark dots)
+	float tShift = -dot(ro, rd) / dot(rd, rd);
+	ro += rd * tShift;
+
 	float a = surface.a;
 	float b = surface.b;
 	float c = surface.c;
@@ -554,33 +557,44 @@ bool intersectSurface(vec3 ro, vec3 rd, int num, float tmin, out float t)
 	float p1 = 2 * a * d1 * o1 + 2 * b * d2 * o2 + 2 * c * d3 * o3 + d * d3 + d2 * e;
 	float p2 = a * d1 * d1 + b * d2 * d2 + c * d3 * d3;
 	float p3 = a * o1 * o1 + b * o2 * o2 + c * o3 * o3 + d * o3 + e * o2 + f;
-	float p4 = sqrt(p1 * p1 - 4 * p2 * p3);
-
-	//division by zero
-	if (abs(p2) < 1e-6)
-	{
-		t = -p3 / p1;
-		return t > tmin;
-	}
+	// p2 * t^2 + p1 * t + p3 = 0
 
 	float min = FLT_MAX;
 	float max = FLT_MAX;
-
-	float t1 = (-p1 - p4) / (2 * p2);
-	float t2 = (-p1 + p4) / (2 * p2);
-
 	float epsilon = 1e-4;
 
-	if (t1 > epsilon && t1 < min)
+	if (abs(p2) < 1e-6)
 	{
-		min = t1;
-		max = t2;
+		// linear case (ray parallel to axis/generatrix)
+		min = -p3 / p1 + tShift;
+		if (!(min > epsilon))
+			return false;
 	}
-
-	if (t2 > epsilon && t2 < min)
+	else
 	{
-		min = t2;
-		max = t1;
+		float disc = p1 * p1 - 4 * p2 * p3;
+		if (disc < 0.0)
+			return false;
+		// stable roots (no cancellation)
+		float sq = sqrt(disc);
+		float q = -0.5 * (p1 + (p1 >= 0.0 ? sq : -sq));
+		float t1 = q / p2 + tShift;
+		float t2 = p3 / q + tShift;
+
+		if (t1 > epsilon && t1 < min)
+		{
+			min = t1;
+			max = t2;
+		}
+
+		if (t2 > epsilon && t2 < min)
+		{
+			min = t2;
+			max = t1;
+		}
+
+		if (min == FLT_MAX)
+			return false;
 	}
 
 	if (!checkSurfaceEdges(orig_ro, orig_rd, min, max, surface.v_min, surface.v_max, epsilon))
@@ -651,8 +665,7 @@ float inShadow(vec3 ro, vec3 rd, float dist)
 	float t;
 	float shadow = 0;
 
-	// any opaque occluder means full shadow: return right away.
-	// cheap tests first, the torus (heaviest) last
+	// exit on first occluder, cheap tests first
 	for (int i = 0; i < SPHERE_SIZE; i++)
 		if(intersectSphere(ro, rd, spheres[i].obj, false, dist, t)) return 1.0;
 	for (int i = 0; i < BOX_SIZE; i++)
@@ -663,7 +676,7 @@ float inShadow(vec3 ro, vec3 rd, float dist)
 	#endif
 	for (int i = 0; i < SURFACE_SIZE; i++)
 		if(intersectSurface(ro, rd, i, dist, t)) return 1.0;
-	// rings can be semi-transparent: accumulate alpha
+	// rings: accumulate alpha
 	for (int i = 0; i < RING_SIZE; i++)
 		if(intersectRing(ro, rd, i, dist, t)) {
 			rt_ring ring = rings[i];
@@ -836,7 +849,6 @@ void main()
 	vec3 color = vec3(0.0);
 	vec3 ro = vec3(scene.camera_pos);
 	vec3 rd = getRayDir();
-	float absorbDistance = 0.0;
 	int type = 0;
 	int num;
 	hit_record hr;
@@ -879,17 +891,19 @@ void main()
 					mask *= refractMultiplier;
 				}
 				else if (!outside) {
-					absorbDistance += tm;    
-        			vec3 absorb = exp(-mat.absorb * absorbDistance);
-					mask *= absorb;
+					// absorption of this segment
+					mask *= exp(-mat.absorb * tm);
 				}
-				#if TOTAL_INTERNAL_REFLECTION
-				//todo: rd = reflect(..) instead of break
-				if (reflectMultiplier >= 1)
-					break;
-				#endif
+				vec3 refracted = refract(rd, n, outside ? 1 / mat.refraction : mat.refraction);
+				// total internal reflection: bounce inside (no i--, counts as iteration)
+				if (reflectMultiplier >= 1 || dot(refracted, refracted) == 0.0)
+				{
+					ro = pt + n * hr.bias_mult;
+					rd = reflect(rd, n);
+					continue;
+				}
 				ro = pt - n * hr.bias_mult;
-				rd = refract(rd, n, outside ? 1 / mat.refraction : mat.refraction);
+				rd = refracted;
 				#ifdef REFLECT_REDUCE_ITERATION
 				i--;
 				#endif
@@ -911,7 +925,7 @@ void main()
 					break;
 				}
 			}
-			// further bounces would add less than 1% to the pixel: stop tracing
+			// next bounces add < 1%
 			if (max(mask.r, max(mask.g, mask.b)) < 0.01)
 				break;
 		}

@@ -61,6 +61,8 @@ include_directories(
     "${CMAKE_SOURCE_DIR}/common"
     "${CMAKE_SOURCE_DIR}/external_sources/glm"
     "${CMAKE_SOURCE_DIR}/external_sources/stb_image"
+    "${CMAKE_SOURCE_DIR}/external_sources/imgui"
+    "${CMAKE_SOURCE_DIR}/external_sources/imgui/backends"
 )
 
 file(GLOB src
@@ -69,6 +71,17 @@ file(GLOB src
     src/*.h
     external_sources/stb_image/*.cpp
 )
+
+# Dear ImGui (in-app settings overlay): core + GLFW and OpenGL3 backends
+set(imgui_src
+    external_sources/imgui/imgui.cpp
+    external_sources/imgui/imgui_draw.cpp
+    external_sources/imgui/imgui_tables.cpp
+    external_sources/imgui/imgui_widgets.cpp
+    external_sources/imgui/backends/imgui_impl_glfw.cpp
+    external_sources/imgui/backends/imgui_impl_opengl3.cpp
+)
+list(APPEND src ${imgui_src})
 
 add_executable("rt"
     ${src}
@@ -81,6 +94,11 @@ target_link_libraries("rt"
     PRIVATE ${CMAKE_DL_LIBS}
     PRIVATE glad-interface
 )
+
+if(WIN32)
+    # ImGui's default Windows IME handling
+    target_link_libraries("rt" PRIVATE imm32)
+endif()
 
 set_target_properties("rt"
     PROPERTIES

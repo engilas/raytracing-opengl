@@ -13,7 +13,7 @@
 class Shader
 {
 public:
-	unsigned int ID;
+	unsigned int ID = 0;
 
 	Shader()
 	{
@@ -84,7 +84,9 @@ public:
 		glShaderSource(fragment, 1, &fragmentSrc, NULL);
 		glCompileShader(fragment);
 		checkCompileErrors(fragment, "FRAGMENT");
-		// shader Program
+		// shader Program (re-init replaces the previous program)
+		if (ID != 0)
+			glDeleteProgram(ID);
 		ID = glCreateProgram();
 		glAttachShader(ID, vertex);
 		glAttachShader(ID, fragment);
